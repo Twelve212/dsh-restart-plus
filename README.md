@@ -85,7 +85,7 @@ dsh plugin --profile desktop add github:Twelve212/dsh-restart-plus
 
 流程：调用 → 审批卡片（允许一次 / 拒绝）→ 工具返回「已登记：本轮回复输出完成后自动重启 DSH…」→ 本轮回复输出结束（`turn/end`）→ 1.2 秒后 helper 优雅重启 → 新宿主打开会话 → 若带了 `resume`，插件发一条通知触发新回合。
 
-对十二的日常用法：直接说「**重启并继续 X**」即可——助手会调用 `dsh_restart(reason, resume="继续 X")`。
+典型用法：调用方在 `reason` 里写清重启原因，在 `resume` 里写重启后要继续的任务（例如 `resume: "继续完成 X 并汇报结果"`）。
 
 同一时间只允许一个待执行的重启；审批被拒或超时都不会重启。
 
@@ -152,5 +152,5 @@ screenshots.json   商店详情页截图清单
 ## 致谢与许可
 
 - 基于 [xichen-62/dsh-power-menu](https://github.com/xichen-62/dsh-power-menu)（MIT）：电源菜单 UI、路由围栏、分离 helper 与重启策略。
-- 参考了 [7gzgn/dsh-restart-planner](https://github.com/7gzgn/dsh-restart-planner)（MIT）的「让 agent 自己排程重启 + 重启后报告」思路；我们**没有**引入它的 dryRun / cancel / quietSeconds / 目标显式指认等机制——本插件只保留核心链路，按现状开源。
+- 参考了 [7gzgn/dsh-restart-planner](https://github.com/7gzgn/dsh-restart-planner)（MIT）的「让 agent 自己排程重启 + 重启后报告」思路；未引入它的 dryRun / cancel / quietSeconds / 目标显式指认等机制，只保留核心链路。
 - 本项目自身代码以 MIT 许可发布，见 [LICENSE](LICENSE)。
