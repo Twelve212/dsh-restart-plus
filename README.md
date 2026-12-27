@@ -47,7 +47,7 @@ a continuation message that wakes the session up again.
 
 ## 安装
 
-要求：**DeepSeek Harness 0.3.x 桌面版**（兼容声明 `>=0.2.0-rc.1 <0.4.0-0`，在 0.3.0-rc.2 / rc.3 实测）、Node.js ≥ 20。Windows 已实测；其它平台继承自上游，未单独验证。
+要求：**DeepSeek Harness 0.2.x–0.4.x 桌面版**（兼容声明 `>=0.2.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`；在 0.3.0-rc.2 / rc.3 与 0.4.0-rc.1 实测）、Node.js ≥ 20。Windows 已实测；其它平台继承自上游，未单独验证。
 
 ```bash
 # 从 npm
@@ -130,6 +130,7 @@ dsh plugin --profile desktop add github:Twelve212/dsh-restart-plus
 - 手动关闭 DSH 不会触发任何续接；续接只在通过本插件重启且带了 `resume` 时发生一次。
 - 重启后的端口会变化（DSH 自行选择），helper 不依赖旧端口。
 - 审批提示的本地化键为小写语言 id（`zh` / `zh-cn` / `en`）；DSH 的 `resolveText` 按小写语言 id 取键，写 `zh-CN` 会回退到英文。
+- **DSH 0.4.0-rc.1**：标题栏电源菜单的「重启 DSH」与 `dsh_restart` 的「turn/end 后自动重启 + `resume` 续接」均已实测可用（后者可在 `~/.dsh/dsh-restart-plus/restart-plus.log` 里看到 `resume: followup sent`）。注意：在 0.4.0-rc.1 上走 `dsh_restart` 自动重启时，旧窗口可能弹一次「DeepSeek Harness 无法使用 / host exited with …」的错误对话框；此时新宿主通常已经启动并完成续接——关掉弹框后手动打开 DSH 即可（会话与续接都在）。`helper-restart-*.log` 可确认新窗口是否就绪。
 
 ## 开发
 

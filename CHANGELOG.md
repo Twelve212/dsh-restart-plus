@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 — 2026-12-27
+
+- 支持 DSH 0.4.0-rc.1：`engines.dsh` 与 `dsh.compatibility.dsh` 放宽为 `>=0.2.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`。本插件用到的 `agents.list()`、`agent.followup()`、`tools/pre-execute`、`ctx.tools.register`、`session/event` 在 0.4.0-rc.1 上无需改代码即可用。
+- 0.4.0-rc.1 实测：标题栏电源菜单的「重启 DSH」成功；`dsh_restart` 的 turn/end 后自动重启 + `resume` 续接成功（`restart-plus.log` 记录 `tool: restart scheduled after turn` → `turn/end observed` → `resume: followup sent`）。注意：该路径下旧窗口可能弹一次 host 异常退出的错误对话框（此时新宿主已启动并完成续接），关闭弹框后手动打开 DSH 即可；详见 README「限制与说明」。
+- 文档：更新兼容版本要求与 0.4 实测说明。
+
 ## 0.1.1 — 2026-12-17
 
 首个公开版本。

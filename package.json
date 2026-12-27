@@ -1,6 +1,6 @@
 {
   "name": "dsh-restart-plus",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "DSH 重启增强：标题栏电源菜单（刷新页面 / 关闭 DSH / 重启 DSH）+ 模型可调用的 dsh_restart 工具（原生审批；本轮回复输出完成后才重启；可带一条重启后自动触发回复的续接消息）。Power menu and an agent-facing restart tool with approval and post-restart continuation for DeepSeek Harness.",
   "type": "module",
   "license": "MIT",
@@ -54,7 +54,7 @@
   ],
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.0-rc.1 <0.4.0-0"
+    "dsh": ">=0.2.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0"
   },
   "publishConfig": {
     "access": "public"
@@ -74,7 +74,7 @@
       "platform": "web"
     },
     "compatibility": {
-      "dsh": ">=0.2.0-rc.1 <0.4.0-0"
+      "dsh": ">=0.2.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0"
     }
   },
   "peerDependencies": {
