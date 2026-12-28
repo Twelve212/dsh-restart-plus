@@ -41,9 +41,9 @@ a continuation message that wakes the session up again.
 - **模型工具 `dsh_restart`**：`reason`（必填，展示在审批提示里）+ `resume`（可选，重启后自动发出的消息）。工具只登记，不立刻重启。
 - **原生审批（提权）**：工具调用经 `tools/pre-execute` 返回 `ask`，走 DSH 自己的审批卡片；用户点允许才继续，没有可用审批器时 fail-closed。
 - **输出完成后才重启**：登记后监听 `session/event` 的 `turn/end`，本轮回复全部输出完再等 1.2 秒，才交给 helper 优雅关停并重新拉起——不会把消息截成「中断」。
-- **重启后自动续接**：`resume` 非空时，重启前写入 `resume.json`；新宿主启动、本会话打开后，插件找到会话的 agent 并 `agent.followup(message)` 发一条 `source: plugin:dsh-restart-plus` 的用户消息，触发助手下一次回复。一次性（发出即删，15 分钟过期，最多等 3 分钟）。不是「扫描中断回合固定发继续」的自动续跑，续接内容由调用方现写。
+- **重启后自动续接**：`resume` 非空时，重启前写入 `resume.json`；新宿主启动后，插件先等宿主真正就绪——hook `process.send` 截获 host main() 发给 shell 的 `{type:"ready"}` IPC（实测 host 启动后约 4.5–5 秒到达），再在 `agents.list()` 找到本会话的 agent 后 `agent.followup(message)` 发一条 `source: plugin:dsh-restart-plus` 的用户消息，触发助手下一次回复。就绪后默认不再等待；需要缓冲时可设 `DSH_RESTART_PLUS_RESUME_READY_QUIET_MS`（0–120000，单位 ms，如 30000）。一次性（发出即删，15 分钟过期，最多等 3 分钟）。不是「扫描中断回合固定发继续」的自动续跑，续接内容由调用方现写。
 - **优雅退出**：不是强杀。helper 向主窗口发 `WM_ENDSESSION + WM_CLOSE`，等 shell 自己走完退出链、host 退出、端口释放，再以原命令与原参数重新拉起；等新窗口出现（最多 60 秒）才报完成。
-- **全程有日志**：`~/.dsh/dsh-restart-plus/restart-plus.log` 记录登记 / turn-end / 调度 / 续接；每次重启的 `helper-restart-*.log` 记录退出链、端口释放、新进程窗口就绪。
+- **全程有日志**：`~/.dsh/dsh-restart-plus/restart-plus.log` 记录登记 / turn-end / 调度 / 续接（含 `resume: waiting for host ready`、`host ready signal seen (ipc-ready); quiet window …ms (uptime …)`、`resume: followup sent … (uptime …, waited …)` 等阶段）；每次重启的 `helper-restart-*.log` 记录退出链、端口释放、新进程窗口就绪。
 
 ## 安装
 
@@ -97,7 +97,10 @@ dsh plugin --profile desktop add github:Twelve212/dsh-restart-plus
 ├── helper-restart-*.log      # helper 每次重启的逐步日志
 ├── handoff-restart-*.json    # helper 交接文件（目标 pid、端口、重启命令）
 ├── pending-turn-restart.json # 已登记、等 turn/end 的重启（重启前自动删除）
-└── resume.json               # 待发的续接消息（发出即删；15 分钟过期）
+├── resume.json               # 待发的续接消息（发出即删；15 分钟过期）
+├── probe.enabled             # 可选：放了这个文件才开启诊断探针（默认关闭，见「诊断探针」）
+├── crash-probe.jsonl         # 探针启用时：host 内存/事件循环采样（每 2 秒一行，4MB 滚动）
+└── heap/                     # 探针启用时：heap-<pid>-<uptime>.heapsnapshot 峰值快照
 ```
 
 ## 工作原理
@@ -116,12 +119,50 @@ dsh plugin --profile desktop add github:Twelve212/dsh-restart-plus
         ▼
    1.2s 后交 helper ────────────────────────────────────────┘
                                                                   │
-新宿主启动 ─► 读 resume.json ─► agents.list() 找目标会话的 agent ─► agent.followup(消息)
+新宿主启动 ─► 读 resume.json ─► 等 host main() 的 {type:"ready"} IPC ─►（可选静默窗）─► agents.list() 找目标会话的 agent ─► agent.followup(消息)
 ```
 
 - **host**（`lib/index.js`）：供电路由 `/api/dsh-restart-plus/{health,plan,tasks,shutdown,restart}`（loopback + Host/Origin 校验 + connection fence）；注册 `dsh_restart` 工具与 `tools/pre-execute` 审批；监听 `session/event` 的 `turn/end`；启动时轮询 `resume.json`。
 - **client**（`lib/client.js`）：把电源按钮挂进标题栏带（`[data-windows-titlebar]` 时；否则回退到会话头部角落/浮动）；渲染菜单并请求本地上面的路由。
 - **helper**（`lib/helper.cjs`）：与宿主分离、在宿主退出后仍存活的重启执行者（继承自 dsh-power-menu）。
+
+## 已知风险与诊断
+
+### 重启 / 续接与 host 崩溃风险
+
+请知悉：**通过重启类插件重启 DSH 有遇到宿主（host）进程原生退出的风险，而且这并不完全是插件造成的**。
+
+- 现象：Windows 弹窗「DeepSeek Harness 无法使用：dsh desktop host exited with 4294930435」（十六进制 `0xFFFF7003`）。DSH 0.4.0-rc.1 的 desktop host 是以 `ELECTRON_RUN_AS_NODE=1` 运行的 Electron-as-Node 子进程；隔离实验表明这个退出码与 V8 堆耗尽（OOM）一致（stderr 只有 `crashpad_client_win.cc:867 not connected`，无 JS 栈、无 .dmp）。这是宿主侧的问题（V8 指针压缩把堆上限硬顶在约 4GB，且该模式无崩溃转储），插件无法根治。
+- 与重启续接的关联：实测的 host 崩溃都发生在 host 启动后的前 2 分钟内（11–108 秒），多数紧跟重启后的自动续接；探针在 host 启动后 15–50 秒观测到 1–2GB 的堆/RSS 高峰（大量插件源码与工具描述字符串的加载、事件循环单次卡顿可达数秒）。本插件重启后会自动续接触发新一轮对话，正好可能落在这个窗口里。
+- 建议：若你在重启后短时间内遇到过 `0xFFFF7003`，可以 ① 设置 `DSH_RESTART_PLUS_RESUME_READY_QUIET_MS=30000`（或 60000），让续接等 host 就绪后再多等一会儿；② 不需要续接时不要填 `resume`；③ 避免用重启做高频压测；④ 关注 DSH 版本更新。会话本身不会丢（事件已落盘，重新打开 DSH 可恢复）。
+
+### 诊断探针（opt-in，默认关闭）
+
+插件内置了一个轻型诊断探针，**默认完全关闭**：不写采样文件、不抓堆快照、不改 `process.report`。只有你显式开启后才工作，适合排查上面的不明崩溃。
+
+开启方式（任一即可，重启 host 后生效）：
+
+```bash
+set DSH_RESTART_PLUS_PROBE=1          # cmd（或 PowerShell: $env:DSH_RESTART_PLUS_PROBE="1"）
+# 或者直接建一个空文件：
+mkdir "%USERPROFILE%\.dsh\dsh-restart-plus" 2>nul & type nul > "%USERPROFILE%\.dsh\dsh-restart-plus\probe.enabled"
+```
+
+开启后会产生：
+
+- `~/.dsh/dsh-restart-plus/crash-probe.jsonl`（每 2 秒一行，4MB 滚动）：`rssMB / heapUsedMB / heapTotalMB / externalMB / arrayBuffersMB / activeHandles / activeRequests / elDelay{meanMs,maxMs,p99Ms}` 采样；以及事件标记 `host-start`（含 `heapLimitMB`、`cwd`、`execArgv`、node 版本）、`host-ready-ipc`、`host-ready-seen`、`resume-probe`、`resume-followup-sent`、`host-stop`、`heap-snapshot`。崩溃是突然的，所以文件最后一行就是崩溃前 ≤2 秒的现场。
+- `~/.dsh/dsh-restart-plus/heap/heap-<pid>-<uptimeMs>.heapsnapshot`（每个 host 进程最多一份）：`heapUsedMB` ≥ `DSH_RESTART_PLUS_HEAP_SNAPSHOT_MB`（默认 900，设 0 关闭快照）时用 `v8.writeHeapSnapshot()` 抓的峰值快照，可用 Chrome DevTools → Memory → Load 分析 Retainers/Statistics。**注意**：这是一次同步写入，单份约数百 MB、会让 host 卡顿数秒。
+- 若 DSH 的 host 启动参数带了 `--heapsnapshot-near-heap-limit=N`，接近 V8 堆上限时 V8 还会在 host 的 `cwd`（`host-start.cwd` 字段）写 `Heap.<时间>.<pid>.<seq>.heapsnapshot`——这是判断「崩前是否真的冲到 4GB 上限」的直接证据。
+
+关闭：删掉 `probe.enabled` 文件并取消环境变量即可；已有的 `crash-probe.jsonl` / `heap/` 可随时手动删除。
+
+环境变量一览：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `DSH_RESTART_PLUS_PROBE` | 关闭 | `1`/`true`/`on`/`yes` 开启探针；或放 `probe.enabled` 文件 |
+| `DSH_RESTART_PLUS_HEAP_SNAPSHOT_MB` | `900` | 探针启用时抓峰值快照的 heapUsed 阈值（MB）；`0` 关闭快照 |
+| `DSH_RESTART_PLUS_RESUME_READY_QUIET_MS` | `0` | host ready 后、resume followup 前的额外静默（ms，0–120000） |
 
 ## 限制与说明
 
@@ -135,7 +176,7 @@ dsh plugin --profile desktop add github:Twelve212/dsh-restart-plus
 ## 开发
 
 ```bash
-node --check lib/index.js && node --check lib/client.js && node --check lib/helper.cjs
+node --check lib/index.js && node --check lib/client.js && node --check lib/helper.cjs && node --check lib/probe.js
 npm pack --dry-run
 ```
 
@@ -145,6 +186,7 @@ npm pack --dry-run
 lib/index.js       host 插件（路由、工具、审批、turn-end 监听、resume followup）
 lib/client.js      浏览器侧（标题栏按钮 + 电源菜单）
 lib/helper.cjs     分离重启 helper（优雅退出 + relaunch + 窗口就绪检测）
+lib/probe.js       诊断探针（默认关闭，opt-in：crash-probe 采样 + 峰值 heap snapshot）
 cordis.patch.yml   bundle patch（把插件挂进 profile）
 docs/screenshots/  展示截图
 screenshots.json   商店详情页截图清单
